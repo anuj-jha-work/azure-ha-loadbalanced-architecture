@@ -1,18 +1,10 @@
-# Environment & local overrides
+# Environment & local configuration
 .env
 .env.*
 *.local
 
-# SSH keys & certificates
-*.pem
-*.key
-*.pub
-id_rsa*
-id_ed25519*
-
-# Azure CLI & deployment logs
+# Logs & temporary files
 *.log
-.azure/
 
 # OS & editor artifacts
 .DS_Store
@@ -22,3 +14,10 @@ desktop.ini
 *~
 .vscode/
 .idea/
+
+# SSH keys & certificates
+*.pem
+*.key
+*.pub
+id_rsa*
+id_ed25519*

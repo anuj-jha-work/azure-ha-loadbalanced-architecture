@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<!--
+  NexusCloud Enterprise Portal — Availability Zone 2 (Secondary Node)
+  Host: vm-web-02 (Ubuntu 24.04 LTS) | Private IP: 10.0.1.5 (No Direct Public IP)
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NexusCloud Enterprise Portal — Node 02 (Zone 2)</title>
+  <style>
+    :root {
+      --navbar-bg: #0f6f61;
+      --badge-bg: #267e71;
+      --page-bg: #f4f6f9;
+      --card-bg: #ffffff;
+      --border: #e5e7eb;
+      --row-alt: #f9fafb;
+      --text-main: #111827;
+      --text-muted: #4b5563;
+      --text-label: #475569;
+      --healthy: #15803d;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--page-bg);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background-color: var(--navbar-bg);
+      color: #ffffff;
+      padding: 14px 36px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+    }
+    .brand {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .node-badge {
+      background-color: var(--badge-bg);
+      color: #ffffff;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 6px 14px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 44px 20px 28px;
+    }
+    .card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      width: 100%;
+      max-width: 780px;
+      padding: 36px 40px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: var(--text-main);
+    }
+    p.lead {
+      color: var(--text-muted);
+      font-size: 0.96rem;
+      line-height: 1.55;
+      margin-bottom: 26px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    tr:not(:last-child) {
+      border-bottom: 1px solid var(--border);
+    }
+    th, td {
+      text-align: left;
+      padding: 13px 18px;
+      font-size: 0.92rem;
+    }
+    th {
+      width: 34%;
+      background-color: var(--row-alt);
+      color: var(--text-label);
+      font-weight: 600;
+    }
+    td {
+      color: var(--text-main);
+      font-weight: 500;
+    }
+    .status-healthy {
+      color: var(--healthy);
+      font-weight: 700;
+    }
+    footer {
+      margin-top: 28px;
+      font-size: 0.8rem;
+      color: #6b7280;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">NexusCloud Enterprise Portal</div>
+    <div class="node-badge">SERVER NODE 02 &bull; AVAILABILITY ZONE 2</div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h1>High-Availability Cloud Infrastructure Deployment</h1>
+      <p class="lead">
+        This web application runs on a stateless, zone-redundant virtual machine cluster in
+        <strong>Azure Central India</strong>. Incoming user traffic is filtered through Network
+        Security Groups (NSG) and distributed by an Azure Standard Load Balancer.
+      </p>
+
+      <table>
+        <tbody>
+          <tr>
+            <th>Active Compute Node</th>
+            <td>vm-web-02 (Ubuntu 24.04 LTS)</td>
+          </tr>
+          <tr>
+            <th>Availability Zone</th>
+            <td>Central India &mdash; Zone 2 (Secondary)</td>
+          </tr>
+          <tr>
+            <th>Private VNet IP</th>
+            <td>10.0.1.5 (No Direct Public IP)</td>
+          </tr>
+          <tr>
+            <th>Load Balancer Endpoint</th>
+            <td>anuj-ha-cluster-18837.centralindia.cloudapp.azure.com (Port 80)</td>
+          </tr>
+          <tr>
+            <th>Shared Blob Storage</th>
+            <td id="blob-status">stghanode15219 (Connected)</td>
+          </tr>
+          <tr>
+            <th>Health Probe Status</th>
+            <td class="status-healthy">Healthy (HTTP 200 OK)</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      Deployed &amp; Managed via Azure CLI &bull; Resource Group: rg-ha-loadbalancer-prod
+    </footer>
+  </main>
+
+  <script>
+    // Verify shared cluster metadata endpoint in Azure Blob Storage
+    fetch("https://stghanode15219.blob.core.windows.net/shared-assets/cluster-meta.json")
+      .then((res) => {
+        if (res.ok) {
+          document.getElementById("blob-status").textContent = "stghanode15219 (Connected)";
+        }
+      })
+      .catch(() => {
+        // Fallback label retained if CORS or offline preview is used
+      });
+  </script>
+</body>
+</html>

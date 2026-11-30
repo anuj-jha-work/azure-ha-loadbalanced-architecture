@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Azure Zone-Redundant High-Availability Load Balanced Architecture Deployment
+# NexusCloud Enterprise Portal - Azure Zone-Redundant Infrastructure Deployment
 # ==============================================================================
 # Provisions:
-#   - Resource Group (rg-ha-loadbalancer-prod in centralindia)
-#   - VNet (10.0.0.0/16) & Web Subnet (10.0.1.0/24)
-#   - NSG (nsg-web-tier) allowing HTTP (80) & SSH (22) with default deny-all
-#   - Zone-Redundant Standard Public IP (Static) & Standard Load Balancer
+#   - Resource Group: rg-ha-loadbalancer-prod (centralindia)
+#   - NSG: nsg-web-tier (TCP 80 & 22 inbound; default deny-all)
+#   - VNet: vnet-prod-ha (10.0.0.0/16) & Subnet: subnet-web (10.0.1.0/24)
+#   - Standard Zone-Redundant Static Public IP & Load Balancer (lb-prod-gateway)
 #   - HTTP Health Probe (probe-http-80, 5s interval) & LB Rule (rule-http-80)
-#   - Two Ubuntu 24.04 LTS VMs across Availability Zones 1 & 2 (no Public IPs)
+#   - Azure Storage Account (stghanode15219) & Blob container (shared-assets)
+#   - Two Ubuntu 24.04 LTS VMs (Standard_B2ats_v2) across Zones 1 & 2 (no Public IP)
+#   - Nginx & NexusCloud HTML portal deployed via az vm run-command
 # ==============================================================================
 
 set -euo pipefail
@@ -37,38 +39,40 @@ BACKEND_POOL_NAME="${BACKEND_POOL_NAME:-pool-web-nodes}"
 PROBE_NAME="${PROBE_NAME:-probe-http-80}"
 LB_RULE_NAME="${LB_RULE_NAME:-rule-http-80}"
 
+STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stghanode15219}"
+BLOB_CONTAINER="${BLOB_CONTAINER:-shared-assets}"
+META_BLOB_NAME="${META_BLOB_NAME:-cluster-meta.json}"
+
 VM1_NAME="${VM1_NAME:-vm-web-01}"
 VM1_ZONE="${VM1_ZONE:-1}"
 VM1_PRIVATE_IP="${VM1_PRIVATE_IP:-10.0.1.4}"
-VM1_CLOUD_INIT="${REPO_ROOT}/cloud-init/node1.yaml"
+VM1_HTML="${REPO_ROOT}/web/node1-index.html"
 
 VM2_NAME="${VM2_NAME:-vm-web-02}"
 VM2_ZONE="${VM2_ZONE:-2}"
 VM2_PRIVATE_IP="${VM2_PRIVATE_IP:-10.0.1.5}"
-VM2_CLOUD_INIT="${REPO_ROOT}/cloud-init/node2.yaml"
+VM2_HTML="${REPO_ROOT}/web/node2-index.html"
 
-VM_SIZE="${VM_SIZE:-Standard_B1s}"
+VM_SIZE="${VM_SIZE:-Standard_B2ats_v2}"
 VM_IMAGE="${VM_IMAGE:-Canonical:ubuntu-24_04-lts:server:latest}"
 ADMIN_USER="${ADMIN_USER:-azureuser}"
 
 # -----------------------------
 # Preflight Checks
 # -----------------------------
-for cmd in az; do
-  if ! command -v "${cmd}" >/dev/null 2>&1; then
-    echo "Error: '${cmd}' CLI is required but not installed." >&2
+if ! command -v az >/dev/null 2>&1; then
+  echo "Error: Azure CLI ('az') is required but not installed." >&2
+  exit 1
+fi
+
+for html_file in "${VM1_HTML}" "${VM2_HTML}"; do
+  if [[ ! -f "${html_file}" ]]; then
+    echo "Error: HTML portal file not found: ${html_file}" >&2
     exit 1
   fi
 done
 
-for file in "${VM1_CLOUD_INIT}" "${VM2_CLOUD_INIT}"; do
-  if [[ ! -f "${file}" ]]; then
-    echo "Error: cloud-init file not found: ${file}" >&2
-    exit 1
-  fi
-done
-
-echo "==> Checking Azure CLI authentication..."
+echo "==> Verifying Azure CLI session..."
 az account show --output table
 
 # -----------------------------
@@ -81,7 +85,7 @@ az group create \
   --output none
 
 # -----------------------------
-# 2. Network Security Group (Zero-Trust Inbound Perimeter)
+# 2. Network Security Group (Zero-Trust Inbound Rules)
 # -----------------------------
 echo "==> Creating Network Security Group: ${NSG_NAME}"
 az network nsg create \
@@ -90,7 +94,7 @@ az network nsg create \
   --location "${LOCATION}" \
   --output none
 
-echo "==> Configuring NSG rules (Allow HTTP :80 and SSH :22; default deny-all enforced)"
+echo "==> Adding NSG inbound allow rules for HTTP (80) and SSH (22)"
 az network nsg rule create \
   --resource-group "${RESOURCE_GROUP}" \
   --nsg-name "${NSG_NAME}" \
@@ -158,14 +162,14 @@ az network lb create \
   --backend-pool-name "${BACKEND_POOL_NAME}" \
   --output none
 
-echo "==> Creating HTTP Health Probe: ${PROBE_NAME} (HTTP :80 /health, 5s interval)"
+echo "==> Creating HTTP Health Probe: ${PROBE_NAME} (HTTP :80, 5s interval)"
 az network lb probe create \
   --resource-group "${RESOURCE_GROUP}" \
   --lb-name "${LB_NAME}" \
   --name "${PROBE_NAME}" \
   --protocol Http \
   --port 80 \
-  --path "/health" \
+  --path "/" \
   --interval 5 \
   --threshold 2 \
   --output none
@@ -186,16 +190,70 @@ az network lb rule create \
   --output none
 
 # -----------------------------
-# 5. Zone-Redundant Backend NICs & VMs (Zero Public IPs)
+# 5. Azure Storage Account & Shared Blob Container
 # -----------------------------
-create_backend_node() {
+echo "==> Creating Azure Storage Account: ${STORAGE_ACCOUNT} (Standard_LRS)"
+az storage account create \
+  --resource-group "${RESOURCE_GROUP}" \
+  --name "${STORAGE_ACCOUNT}" \
+  --location "${LOCATION}" \
+  --sku Standard_LRS \
+  --kind StorageV2 \
+  --allow-blob-public-access true \
+  --min-tls-version TLS1_2 \
+  --output none
+
+echo "==> Creating public Blob container '${BLOB_CONTAINER}' and uploading ${META_BLOB_NAME}"
+STORAGE_KEY="$(az storage account keys list \
+  --resource-group "${RESOURCE_GROUP}" \
+  --account-name "${STORAGE_ACCOUNT}" \
+  --query "[0].value" \
+  --output tsv)"
+
+az storage container create \
+  --name "${BLOB_CONTAINER}" \
+  --account-name "${STORAGE_ACCOUNT}" \
+  --account-key "${STORAGE_KEY}" \
+  --public-access blob \
+  --output none
+
+META_TMP="$(mktemp)"
+trap 'rm -f "${META_TMP}"' EXIT
+cat >"${META_TMP}" <<EOF
+{
+  "portal": "NexusCloud Enterprise Portal",
+  "resourceGroup": "${RESOURCE_GROUP}",
+  "region": "${LOCATION}",
+  "storageAccount": "${STORAGE_ACCOUNT}",
+  "loadBalancer": "${LB_NAME}",
+  "endpoint": "${DNS_LABEL}.${LOCATION}.cloudapp.azure.com",
+  "zones": ["1", "2"],
+  "status": "Connected"
+}
+EOF
+
+az storage blob upload \
+  --account-name "${STORAGE_ACCOUNT}" \
+  --account-key "${STORAGE_KEY}" \
+  --container-name "${BLOB_CONTAINER}" \
+  --name "${META_BLOB_NAME}" \
+  --file "${META_TMP}" \
+  --content-type "application/json" \
+  --overwrite \
+  --output none
+
+# -----------------------------
+# 6. Zone-Redundant Backend NICs, VMs & Nginx Portal Setup
+# -----------------------------
+deploy_web_node() {
   local vm_name="$1"
   local zone="$2"
   local private_ip="$3"
-  local cloud_init_file="$4"
+  local html_file="$4"
   local nic_name="nic-${vm_name}"
+  local html_b64
 
-  echo "==> Creating NIC ${nic_name} (Private IP: ${private_ip}, attached to ${BACKEND_POOL_NAME})"
+  echo "==> Creating NIC ${nic_name} (Private IP: ${private_ip}, Pool: ${BACKEND_POOL_NAME})"
   az network nic create \
     --resource-group "${RESOURCE_GROUP}" \
     --name "${nic_name}" \
@@ -208,7 +266,7 @@ create_backend_node() {
     --lb-address-pools "${BACKEND_POOL_NAME}" \
     --output none
 
-  echo "==> Provisioning VM ${vm_name} in Availability Zone ${zone} (No Public IP)"
+  echo "==> Provisioning VM ${vm_name} (${VM_SIZE}) in Availability Zone ${zone} (No Public IP)"
   az vm create \
     --resource-group "${RESOURCE_GROUP}" \
     --name "${vm_name}" \
@@ -219,36 +277,50 @@ create_backend_node() {
     --nics "${nic_name}" \
     --admin-username "${ADMIN_USER}" \
     --generate-ssh-keys \
-    --custom-data "${cloud_init_file}" \
+    --output none
+
+  echo "==> Installing Nginx and deploying portal page to ${vm_name} via az vm run-command"
+  html_b64="$(base64 < "${html_file}" | tr -d '\n\r')"
+  az vm run-command invoke \
+    --resource-group "${RESOURCE_GROUP}" \
+    --name "${vm_name}" \
+    --command-id RunShellScript \
+    --scripts \
+      "export DEBIAN_FRONTEND=noninteractive" \
+      "apt-get update -y && apt-get install -y nginx" \
+      "echo '${html_b64}' | base64 -d > /var/www/html/index.html" \
+      "chmod 644 /var/www/html/index.html" \
+      "systemctl enable --now nginx && systemctl restart nginx" \
     --output none
 }
 
-create_backend_node "${VM1_NAME}" "${VM1_ZONE}" "${VM1_PRIVATE_IP}" "${VM1_CLOUD_INIT}"
-create_backend_node "${VM2_NAME}" "${VM2_ZONE}" "${VM2_PRIVATE_IP}" "${VM2_CLOUD_INIT}"
+deploy_web_node "${VM1_NAME}" "${VM1_ZONE}" "${VM1_PRIVATE_IP}" "${VM1_HTML}"
+deploy_web_node "${VM2_NAME}" "${VM2_ZONE}" "${VM2_PRIVATE_IP}" "${VM2_HTML}"
 
 # -----------------------------
-# 6. Summary Output
+# 7. Deployment Summary
 # -----------------------------
-PUBLIC_IP=$(az network public-ip show \
+PUBLIC_IP="$(az network public-ip show \
   --resource-group "${RESOURCE_GROUP}" \
   --name "${PUBLIC_IP_NAME}" \
   --query "ipAddress" \
-  --output tsv)
+  --output tsv)"
 
-FQDN=$(az network public-ip show \
+FQDN="$(az network public-ip show \
   --resource-group "${RESOURCE_GROUP}" \
   --name "${PUBLIC_IP_NAME}" \
   --query "dnsSettings.fqdn" \
-  --output tsv)
+  --output tsv)"
 
 echo ""
 echo "=============================================================================="
-echo " Deployment Complete"
+echo " NexusCloud Enterprise Portal - Deployment Complete"
 echo "=============================================================================="
-echo " Resource Group : ${RESOURCE_GROUP} (${LOCATION})"
-echo " Static IP      : ${PUBLIC_IP}"
-echo " Public URL     : http://${FQDN}"
-echo " Backend Nodes  : ${VM1_NAME} (Zone ${VM1_ZONE}, ${VM1_PRIVATE_IP})"
-echo "                  ${VM2_NAME} (Zone ${VM2_ZONE}, ${VM2_PRIVATE_IP})"
-echo " Health Probe   : http://${FQDN}/health (${PROBE_NAME}, 5s interval)"
+echo " Resource Group  : ${RESOURCE_GROUP} (${LOCATION})"
+echo " Static IP       : ${PUBLIC_IP}"
+echo " Public Endpoint : http://${FQDN}"
+echo " Compute Nodes   : ${VM1_NAME} (Zone ${VM1_ZONE}, ${VM1_PRIVATE_IP})"
+echo "                   ${VM2_NAME} (Zone ${VM2_ZONE}, ${VM2_PRIVATE_IP})"
+echo " Blob Metadata   : https://${STORAGE_ACCOUNT}.blob.core.windows.net/${BLOB_CONTAINER}/${META_BLOB_NAME}"
+echo " Health Probe    : ${PROBE_NAME} (HTTP :80, 5s interval)"
 echo "=============================================================================="
