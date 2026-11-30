@@ -57,10 +57,24 @@ azure-ha-loadbalanced-architecture/
 │   └── node2.yaml                # Declarative Nginx reverse proxy config for vm-web-02 (Failover)
 ├── docs/
 │   └── screenshots/              # Architecture diagrams & failover verification captures
-│       └── .gitkeep
+│       ├── .gitkeep
+│       ├── Node1.png             # Live ingress routed to vm-web-01 (Zone 1 Primary)
+│       └── Node2.png             # Live failover routed to vm-web-02 (Zone 2 Failover)
 └── scripts/
     └── deploy_azure_lb.sh        # Idempotent Azure CLI deployment script
 ```
+
+---
+
+## Live Verification & Failover Screenshots
+
+Live browser verification against `http://anuj-ha-cluster-18837.centralindia.cloudapp.azure.com` demonstrating active load-balanced ingress and zone failover across both backend nodes:
+
+### Zone 1 — Primary Node (`vm-web-01`)
+![Zone 1 Primary Node vm-web-01](./docs/screenshots/Node1.png)
+
+### Zone 2 — Failover Node (`vm-web-02`)
+![Zone 2 Failover Node vm-web-02](./docs/screenshots/Node2.png)
 
 ---
 
