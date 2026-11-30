@@ -1,0 +1,24 @@
+# Environment & local overrides
+.env
+.env.*
+*.local
+
+# SSH keys & certificates
+*.pem
+*.key
+*.pub
+id_rsa*
+id_ed25519*
+
+# Azure CLI & deployment logs
+*.log
+.azure/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.vscode/
+.idea/
